@@ -1,12 +1,11 @@
 import streamlit as st
-import json
-import os
-import base64
+import uuid
 from PIL import Image
 from io import BytesIO
+from supabase import create_client
 
-DATA_FILE = "apps.json"
 CATEGORIES = ["학습용", "과학 및 공학", "일상생활", "취미", "게임"]
+BUCKET_NAME = "app-images"
 
 st.set_page_config(
     page_title="바이브 코딩 온라인 전시관",
@@ -16,7 +15,7 @@ st.set_page_config(
 
 st.markdown("""
 <style>
-body, .stApp {
+.stApp {
     background-color: white;
     color: black;
 }
@@ -56,41 +55,88 @@ h1, h2, h3, p, label, div {
 """, unsafe_allow_html=True)
 
 
+@st.cache_resource
+def init_supabase():
+    return create_client(
+        st.secrets["SUPABASE_URL"],
+        st.secrets["SUPABASE_KEY"]
+    )
+
+
+supabase = init_supabase()
+
+
 def load_apps():
-    if not os.path.exists(DATA_FILE):
-        return []
-    with open(DATA_FILE, "r", encoding="utf-8") as f:
-        return json.load(f)
+    response = (
+        supabase
+        .table("apps")
+        .select("*")
+        .order("created_at", desc=True)
+        .execute()
+    )
+    return response.data
 
 
-def save_apps(apps):
-    with open(DATA_FILE, "w", encoding="utf-8") as f:
-        json.dump(apps, f, ensure_ascii=False, indent=2)
-
-
-def image_to_base64(uploaded_file):
+def upload_image(uploaded_file):
     image = Image.open(uploaded_file).convert("RGB")
+
+    width, height = image.size
+    min_size = min(width, height)
+
+    left = (width - min_size) // 2
+    top = (height - min_size) // 2
+    right = left + min_size
+    bottom = top + min_size
+
+    image = image.crop((left, top, right, bottom))
     image = image.resize((500, 500))
 
     buffer = BytesIO()
-    image.save(buffer, format="JPEG")
-    img_bytes = buffer.getvalue()
+    image.save(buffer, format="JPEG", quality=85)
+    image_bytes = buffer.getvalue()
 
-    return base64.b64encode(img_bytes).decode()
+    file_name = f"{uuid.uuid4()}.jpg"
+
+    supabase.storage.from_(BUCKET_NAME).upload(
+        file_name,
+        image_bytes,
+        {"content-type": "image/jpeg"}
+    )
+
+    image_url = supabase.storage.from_(BUCKET_NAME).get_public_url(file_name)
+    return image_url
+
+
+def save_app(app_name, app_link, app_image, category, caption, creator):
+    image_url = upload_image(app_image)
+
+    new_app = {
+        "name": app_name,
+        "link": app_link,
+        "image_url": image_url,
+        "category": category,
+        "caption": caption,
+        "creator": creator
+    }
+
+    supabase.table("apps").insert(new_app).execute()
+
+
+def home_button():
+    if st.button("🏠 홈으로"):
+        st.session_state.page = "home"
+        st.rerun()
 
 
 def show_home():
     st.markdown("<br><br>", unsafe_allow_html=True)
 
-    st.markdown(
-        """
-        <h1 style='text-align:center;'>🎨 바이브 코딩 온라인 전시관</h1>
-        <p style='text-align:center; font-size:1.2rem;'>
-        내가 만든 웹앱을 소개하고, 친구들이 만든 멋진 웹앱도 구경해 보세요! 🚀
-        </p>
-        """,
-        unsafe_allow_html=True
-    )
+    st.markdown("""
+    <h1 style='text-align:center;'>🎨 바이브 코딩 온라인 전시관</h1>
+    <p style='text-align:center; font-size:1.2rem;'>
+    내가 만든 웹앱을 소개하고, 친구들이 만든 멋진 웹앱도 구경해 보세요! 🚀
+    </p>
+    """, unsafe_allow_html=True)
 
     st.markdown("<br>", unsafe_allow_html=True)
 
@@ -105,12 +151,6 @@ def show_home():
         if st.button("👀 둘러보기", use_container_width=True):
             st.session_state.page = "browse"
             st.rerun()
-
-
-def home_button():
-    if st.button("🏠 홈으로"):
-        st.session_state.page = "home"
-        st.rerun()
 
 
 def show_upload():
@@ -144,21 +184,12 @@ def show_upload():
             if not app_name or not app_link or not app_image or not caption or not creator:
                 st.error("⚠️ 모든 항목을 입력해 주세요!")
             else:
-                apps = load_apps()
-
-                new_app = {
-                    "name": app_name,
-                    "link": app_link,
-                    "image": image_to_base64(app_image),
-                    "category": category,
-                    "caption": caption,
-                    "creator": creator
-                }
-
-                apps.append(new_app)
-                save_apps(apps)
-
-                st.success("🎉 업로드가 완료되었습니다!")
+                try:
+                    save_app(app_name, app_link, app_image, category, caption, creator)
+                    st.success("🎉 업로드가 완료되었습니다! 둘러보기에서 확인해 보세요.")
+                except Exception as e:
+                    st.error("업로드 중 문제가 발생했습니다.")
+                    st.code(str(e))
 
 
 def show_browse():
@@ -167,7 +198,12 @@ def show_browse():
     st.title("👀 웹앱 둘러보기")
     st.write("카테고리별로 친구들이 만든 웹앱을 구경해 보세요! 🌟")
 
-    apps = load_apps()
+    try:
+        apps = load_apps()
+    except Exception as e:
+        st.error("데이터를 불러오는 중 문제가 발생했습니다.")
+        st.code(str(e))
+        return
 
     tabs = st.tabs(CATEGORIES)
 
@@ -187,8 +223,13 @@ def show_browse():
 
                             image_html = f"""
                             <a href="{app['link']}" target="_blank">
-                                <img src="data:image/jpeg;base64,{app['image']}"
-                                     style="width:100%; border-radius:12px;">
+                                <img src="{app['image_url']}"
+                                     style="
+                                        width:100%;
+                                        aspect-ratio:1/1;
+                                        object-fit:cover;
+                                        border-radius:12px;
+                                     ">
                             </a>
                             """
                             st.markdown(image_html, unsafe_allow_html=True)
