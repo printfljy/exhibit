@@ -5,7 +5,7 @@ from io import BytesIO
 from supabase import create_client
 
 CATEGORIES = ["학습용", "과학 및 공학", "일상생활", "취미", "게임"]
-BROWSE_TABS = CATEGORIES + ["찜"]
+BROWSE_TABS = CATEGORIES + ["좋아요"]
 BUCKET_NAME = "app-images"
 
 st.set_page_config(
@@ -20,25 +20,28 @@ st.markdown("""
     background-color: white;
     color: black;
 }
-
 h1, h2, h3, p, label, div {
     color: black;
 }
-
 .stButton > button {
     background-color: #d8c7ff;
     color: black;
     border: none;
     border-radius: 12px;
-    padding: 0.55rem 0.9rem;
+    padding: 0.6rem 1.2rem;
     font-weight: bold;
 }
-
 .stButton > button:hover {
     background-color: #c3a9ff;
     color: black;
 }
-
+.like-button > button {
+    background-color: white;
+    color: #777777;
+    border: none;
+    padding: 0;
+    font-size: 0.9rem;
+}
 .app-card {
     border: 1px solid #eeeeee;
     border-radius: 16px;
@@ -46,9 +49,7 @@ h1, h2, h3, p, label, div {
     margin-bottom: 20px;
     box-shadow: 0 3px 10px rgba(0,0,0,0.08);
     text-align: center;
-    min-height: 420px;
 }
-
 .caption-text {
     font-size: 0.85rem;
     color: #555555;
@@ -68,15 +69,11 @@ def init_supabase():
 supabase = init_supabase()
 
 
-def init_state():
-    if "page" not in st.session_state:
-        st.session_state.page = "home"
+if "page" not in st.session_state:
+    st.session_state.page = "home"
 
-    if "liked_apps" not in st.session_state:
-        st.session_state.liked_apps = set()
-
-    if "bookmarked_apps" not in st.session_state:
-        st.session_state.bookmarked_apps = set()
+if "liked_apps" not in st.session_state:
+    st.session_state.liked_apps = set()
 
 
 def load_apps():
@@ -84,16 +81,10 @@ def load_apps():
         supabase
         .table("apps")
         .select("*")
+        .order("created_at", desc=True)
         .execute()
     )
-
-    apps = response.data
-
-    for app in apps:
-        if app.get("likes") is None:
-            app["likes"] = 0
-
-    return apps
+    return response.data
 
 
 def upload_image(uploaded_file):
@@ -122,8 +113,7 @@ def upload_image(uploaded_file):
         {"content-type": "image/jpeg"}
     )
 
-    image_url = supabase.storage.from_(BUCKET_NAME).get_public_url(file_name)
-    return image_url
+    return supabase.storage.from_(BUCKET_NAME).get_public_url(file_name)
 
 
 def save_app(app_name, app_link, app_image, category, caption, creator):
@@ -142,12 +132,19 @@ def save_app(app_name, app_link, app_image, category, caption, creator):
     supabase.table("apps").insert(new_app).execute()
 
 
-def update_likes(app_id, new_likes):
-    supabase.table("apps").update(
-        {"likes": new_likes}
-    ).eq(
-        "id", app_id
-    ).execute()
+def toggle_like(app):
+    app_id = app["id"]
+    current_likes = app.get("likes") or 0
+
+    if app_id in st.session_state.liked_apps:
+        st.session_state.liked_apps.remove(app_id)
+        new_likes = max(current_likes - 1, 0)
+    else:
+        st.session_state.liked_apps.add(app_id)
+        new_likes = current_likes + 1
+
+    supabase.table("apps").update({"likes": new_likes}).eq("id", app_id).execute()
+    st.rerun()
 
 
 def sort_apps(apps, sort_option):
@@ -160,23 +157,23 @@ def sort_apps(apps, sort_option):
     if sort_option == "좋아요 순":
         return sorted(
             apps,
-            key=lambda x: (x.get("likes", 0), x.get("created_at", "")),
+            key=lambda x: (x.get("likes") or 0, x.get("created_at", "")),
             reverse=True
         )
 
     return apps
 
 
-def search_apps(apps, search_word):
-    if not search_word:
-        return apps
+def filter_apps(apps, keyword):
+    keyword = keyword.strip().lower()
 
-    search_word = search_word.strip().lower()
+    if not keyword:
+        return apps
 
     return [
         app for app in apps
-        if search_word in app.get("name", "").lower()
-        or search_word in app.get("creator", "").lower()
+        if keyword in app.get("name", "").lower()
+        or keyword in app.get("creator", "").lower()
     ]
 
 
@@ -250,13 +247,7 @@ def show_upload():
                     st.code(str(e))
 
 
-def draw_app_card(app, tab_name):
-    app_id = app["id"]
-    likes = app.get("likes", 0)
-
-    liked = app_id in st.session_state.liked_apps
-    bookmarked = app_id in st.session_state.bookmarked_apps
-
+def show_app_card(app):
     st.markdown("<div class='app-card'>", unsafe_allow_html=True)
 
     image_html = f"""
@@ -274,42 +265,17 @@ def draw_app_card(app, tab_name):
 
     st.markdown(f"### {app['name']}")
     st.markdown(f"👤 **{app['creator']}**")
-    st.markdown(
-        f"<p class='caption-text'>{app['caption']}</p>",
-        unsafe_allow_html=True
-    )
+    st.markdown(f"<p class='caption-text'>{app['caption']}</p>", unsafe_allow_html=True)
 
-    col_like, col_bookmark = st.columns(2)
+    app_id = app["id"]
+    likes = app.get("likes") or 0
+    is_liked = app_id in st.session_state.liked_apps
 
-    like_count_text = f" {likes}" if likes > 0 else ""
+    heart = "❤️" if is_liked else "♡"
+    like_text = f"{heart} 좋아요 {likes}" if likes > 0 else f"{heart} 좋아요"
 
-    with col_like:
-        if liked:
-            like_label = f"❤️ 좋아요{like_count_text}"
-        else:
-            like_label = f"♡ 좋아요{like_count_text}"
-
-        if st.button(bookmark_label, key=f"bookmark_{tab_name}_{app_id}", use_container_width=True):
-            if not liked:
-                new_likes = likes + 1
-                update_likes(app_id, new_likes)
-                st.session_state.liked_apps.add(app_id)
-                st.rerun()
-            else:
-                new_likes = max(likes - 1, 0)
-                update_likes(app_id, new_likes)
-                st.session_state.liked_apps.remove(app_id)
-                st.rerun()
-
-    with col_bookmark:
-        bookmark_label = "⭐ 찜하기" if bookmarked else "☆ 찜하기"
-
-        if st.button(bookmark_label, key=f"bookmark_{app_id}", use_container_width=True):
-            if bookmarked:
-                st.session_state.bookmarked_apps.remove(app_id)
-            else:
-                st.session_state.bookmarked_apps.add(app_id)
-            st.rerun()
+    if st.button(like_text, key=f"like_{app_id}"):
+        toggle_like(app)
 
     st.markdown("</div>", unsafe_allow_html=True)
 
@@ -327,8 +293,8 @@ def show_browse():
         st.code(str(e))
         return
 
-    search_word = st.text_input(
-        "🔍 검색하기",
+    search_keyword = st.text_input(
+        "🔍 검색",
         placeholder="앱 제목 또는 제작자 이름을 입력하세요. 예: 가위"
     )
     st.caption("제목이나 제작자 이름에 검색어가 포함되어 있으면 결과에 표시됩니다 😊")
@@ -343,10 +309,10 @@ def show_browse():
                 key=f"sort_{tab_name}"
             )
 
-            if tab_name == "찜":
+            if tab_name == "좋아요":
                 tab_apps = [
                     app for app in apps
-                    if app["id"] in st.session_state.bookmarked_apps
+                    if app["id"] in st.session_state.liked_apps
                 ]
             else:
                 tab_apps = [
@@ -354,24 +320,22 @@ def show_browse():
                     if app["category"] == tab_name
                 ]
 
-            tab_apps = search_apps(tab_apps, search_word)
+            tab_apps = filter_apps(tab_apps, search_keyword)
             tab_apps = sort_apps(tab_apps, sort_option)
 
             if not tab_apps:
-                if tab_name == "찜":
-                    st.info("아직 찜한 웹앱이 없어요. 마음에 드는 앱을 ☆ 찜해 보세요! ⭐")
+                if tab_name == "좋아요":
+                    st.info("아직 좋아요를 누른 앱이 없어요. 마음에 드는 앱에 좋아요를 눌러 보세요! ❤️")
                 else:
-                    st.info("조건에 맞는 웹앱이 없어요. 다른 검색어나 카테고리를 확인해 보세요! 😊")
+                    st.info("조건에 맞는 웹앱이 아직 없어요 😊")
             else:
                 for row_start in range(0, len(tab_apps), 5):
                     cols = st.columns(5)
 
                     for col, app in zip(cols, tab_apps[row_start:row_start + 5]):
                         with col:
-                            draw_app_card(app, tab_name)
+                            show_app_card(app)
 
-
-init_state()
 
 if st.session_state.page == "home":
     show_home()
