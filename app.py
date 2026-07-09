@@ -250,7 +250,7 @@ def show_upload():
                     st.code(str(e))
 
 
-def draw_app_card(app):
+def draw_app_card(app, tab_name):
     app_id = app["id"]
     likes = app.get("likes", 0)
 
@@ -289,7 +289,7 @@ def draw_app_card(app):
         else:
             like_label = f"♡ 좋아요{like_count_text}"
 
-        if st.button(like_label, key=f"like_{app_id}", use_container_width=True):
+        if st.button(bookmark_label, key=f"bookmark_{tab_name}_{app_id}", use_container_width=True):
             if not liked:
                 new_likes = likes + 1
                 update_likes(app_id, new_likes)
@@ -368,7 +368,7 @@ def show_browse():
 
                     for col, app in zip(cols, tab_apps[row_start:row_start + 5]):
                         with col:
-                            draw_app_card(app)
+                            draw_app_card(app, tab_name)
 
 
 init_state()
