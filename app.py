@@ -295,9 +295,8 @@ def show_browse():
 
     search_keyword = st.text_input(
         "🔍 검색",
-        placeholder="앱 제목 또는 제작자 이름을 입력하세요. 예: 가위"
+        placeholder="앱 제목 또는 제작자 이름으로 검색"
     )
-    st.caption("제목이나 제작자 이름에 검색어가 포함되어 있으면 결과에 표시됩니다 😊")
 
     tabs = st.tabs(BROWSE_TABS)
 
