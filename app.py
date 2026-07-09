@@ -247,7 +247,7 @@ def show_upload():
                     st.code(str(e))
 
 
-def show_app_card(app):
+def show_app_card(app, key_prefix):
     st.markdown("<div class='app-card'>", unsafe_allow_html=True)
 
     image_html = f"""
@@ -274,7 +274,7 @@ def show_app_card(app):
     heart = "❤️" if is_liked else "♡"
     like_text = f"{heart} 좋아요 {likes}" if likes > 0 else f"{heart} 좋아요"
 
-    if st.button(like_text, key=f"like_{app_id}"):
+    if st.button(like_text, key=f"{key_prefix}_like_{app_id}"):
         toggle_like(app)
 
     st.markdown("</div>", unsafe_allow_html=True)
@@ -334,7 +334,7 @@ def show_browse():
 
                     for col, app in zip(cols, tab_apps[row_start:row_start + 5]):
                         with col:
-                            show_app_card(app)
+                            show_app_card(app, key_prefix=tab_name)
 
 
 if st.session_state.page == "home":
